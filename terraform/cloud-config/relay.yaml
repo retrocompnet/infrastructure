@@ -1,0 +1,67 @@
+#cloud-config
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - wireguard-tools
+  - ufw
+  - nftables
+
+groups:
+  - rcn
+
+users:
+  - default
+  - name: rcn
+    primary_group: rcn
+    system: true
+    shell: /usr/sbin/nologin
+    homedir: /var/lib/rcn
+    no_create_home: false
+
+write_files:
+  - path: /etc/sysctl.d/99-rcn-relay.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Blind encrypted WireGuard relay tuning (relay never decrypts WG frames).
+      net.core.rmem_max = 16777216
+      net.core.wmem_max = 16777216
+  - path: /etc/systemd/system/rcn-relay.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Retrocomp Network Blind Encrypted WireGuard Relay
+      After=network-online.target
+      Wants=network-online.target
+      ConditionFileIsExecutable=/usr/local/bin/rcn-relay
+
+      [Service]
+      Type=simple
+      User=rcn
+      Group=rcn
+      ExecStart=/usr/local/bin/rcn-relay --listen :51820 --stun-listen :3478
+      Restart=on-failure
+      RestartSec=5s
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+      AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - install -d -o rcn -g rcn -m 0750 /var/lib/rcn
+  - sysctl --system
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 22/tcp comment "SSH (further restricted by Vultr firewall)"
+  - ufw allow 3478/udp comment "RCN relay STUN"
+  - ufw allow 51820/udp comment "RCN blind encrypted WireGuard relay"
+  - ufw --force enable
+  - systemctl daemon-reload
+  - systemctl enable rcn-relay.service

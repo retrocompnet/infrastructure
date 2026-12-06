@@ -1,9 +1,7 @@
-variable "VULTR_API_KEY" {}
-
 terraform {
   required_providers {
     vultr = {
-      source = "vultr/vultr"
+      source  = "vultr/vultr"
       version = "~> 2.29.1"
     }
   }
@@ -12,7 +10,7 @@ terraform {
 }
 
 provider "vultr" {
-  api_key = var.VULTR_API_KEY
-  rate_limit = 100
+  api_key     = var.VULTR_API_KEY
+  rate_limit  = 100
   retry_limit = 3
 }
