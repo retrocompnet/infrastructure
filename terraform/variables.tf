@@ -1,39 +1,41 @@
 variable "VULTR_API_KEY" {
-  description = "Vultr API key for managing RCN control-plane and relay infrastructure."
+  description = "Vultr API key for managing RCN Kubernetes infrastructure."
   type        = string
   sensitive   = true
 }
 
-variable "DEFAULT_PLAN" {
-  description = "Default Vultr instance plan."
-  type        = string
-  default     = "vc2-1c-1gb"
-}
-
-variable "DEFAULT_OS_ID" {
-  description = "Default Vultr OS image ID (2625 = Debian 13 trixie)."
-  type        = string
-  default     = "2625"
-}
-
-variable "coord_region" {
-  description = "Vultr region for the Central Coordination Server VM."
+variable "region" {
+  description = "Vultr region slug for the VKE cluster (for example, \"sjc\")."
   type        = string
   default     = "sjc"
 }
 
-variable "relay_region" {
-  description = "Vultr region for the blind encrypted WireGuard relay VM."
+variable "cluster_label" {
+  description = "Label for the Vultr Kubernetes Engine (VKE) cluster."
   type        = string
-  default     = "sjc"
+  default     = "rcn-prod"
 }
 
-variable "admin_cidr" {
-  description = "Operator IPv4 CIDR block permitted to reach SSH (TCP 22), e.g. \"203.0.113.0/24\"."
+variable "k8s_version" {
+  description = "Vultr VKE Kubernetes version string (verify available versions via `vultr-cli kubernetes versions`)."
   type        = string
+  default     = "v1.32.2+1"
+}
 
-  validation {
-    condition     = can(cidrhost(var.admin_cidr, 0)) && !strcontains(var.admin_cidr, ":")
-    error_message = "admin_cidr must be a valid IPv4 CIDR block (for example, \"203.0.113.0/24\")."
-  }
+variable "k8s_node_plan" {
+  description = "Vultr compute plan for each VKE worker node."
+  type        = string
+  default     = "vc2-2c-4gb"
+}
+
+variable "k8s_ha_controlplanes" {
+  description = "Enable high-availability managed control planes for the VKE cluster."
+  type        = bool
+  default     = false
+}
+
+variable "k8s_enable_firewall" {
+  description = "Enable Vultr-managed firewall rules on the VKE cluster worker nodes."
+  type        = bool
+  default     = true
 }

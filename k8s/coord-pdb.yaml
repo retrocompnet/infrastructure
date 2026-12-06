@@ -1,0 +1,13 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: coord-pdb
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: coord
+    app.kubernetes.io/part-of: rcn
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: coord

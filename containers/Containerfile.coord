@@ -1,0 +1,35 @@
+# Minimal Alpine runtime image for the RCN Central Coordination Server (coord)
+# and operator CLI (rcn-noc).
+#
+# Expected build context contains prebuilt static Linux binaries (`coord` and
+# `rcn-noc`, e.g. from `bazel build //coord/cmd/coord //coord/cmd/rcn-noc` or
+# `CGO_ENABLED=0 go build`) alongside `coord-entrypoint.sh`:
+#
+#   podman build -f infrastructure/containers/Containerfile.coord \
+#     --build-arg COORD_BIN=coord \
+#     --build-arg NOC_BIN=rcn-noc \
+#     -t ghcr.io/retrocompnet/coord:latest <staged-context-dir>
+FROM alpine:3.21
+
+ARG COORD_BIN=coord
+ARG NOC_BIN=rcn-noc
+
+RUN apk add --no-cache ca-certificates \
+    && addgroup -g 10001 -S rcn \
+    && adduser -u 10001 -S -G rcn -h /var/lib/rcn -s /sbin/nologin rcn \
+    && install -d -o 10001 -g 10001 -m 0750 /var/lib/rcn \
+    && install -d -o root -g root -m 0755 /etc/rcn
+
+COPY --chmod=0755 ${COORD_BIN} /usr/local/bin/coord
+COPY --chmod=0755 ${NOC_BIN} /usr/local/bin/rcn-noc
+COPY --chmod=0755 coord-entrypoint.sh /usr/local/bin/coord-entrypoint.sh
+
+USER 10001:10001
+WORKDIR /var/lib/rcn
+
+EXPOSE 9443/tcp
+EXPOSE 9444/tcp
+EXPOSE 3478/udp
+EXPOSE 5353/udp
+
+ENTRYPOINT ["/usr/local/bin/coord-entrypoint.sh"]

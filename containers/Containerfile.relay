@@ -1,0 +1,26 @@
+# Minimal Alpine runtime image for the RCN blind encrypted WireGuard UDP relay.
+# The relay holds zero private keys and never decrypts forwarded WireGuard frames.
+#
+# Expected build context contains the prebuilt static Linux binary `relay`
+# (e.g. from `bazel build //relay/cmd/relay` or `CGO_ENABLED=0 go build`):
+#
+#   podman build -f infrastructure/containers/Containerfile.relay \
+#     --build-arg RELAY_BIN=relay \
+#     -t ghcr.io/retrocompnet/relay:latest <staged-context-dir>
+FROM alpine:3.21
+
+ARG RELAY_BIN=relay
+
+RUN apk add --no-cache ca-certificates \
+    && addgroup -g 10001 -S rcn \
+    && adduser -u 10001 -S -G rcn -h /nonexistent -s /sbin/nologin rcn \
+    && install -d -o root -g root -m 0755 /etc/rcn
+
+COPY --chmod=0755 ${RELAY_BIN} /usr/local/bin/relay
+
+USER 10001:10001
+
+EXPOSE 51820/udp
+EXPOSE 3478/udp
+
+ENTRYPOINT ["/usr/local/bin/relay"]

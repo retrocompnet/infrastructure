@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: coord-headless
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: coord
+    app.kubernetes.io/part-of: rcn
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: coord
+  ports:
+    - name: raft
+      port: 9444
+      targetPort: raft
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coord-public
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: coord
+    app.kubernetes.io/part-of: rcn
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: coord
+  ports:
+    - name: grpc-tls
+      port: 9443
+      targetPort: grpc-tls
+      protocol: TCP
+    - name: stun
+      port: 3478
+      targetPort: stun
+      protocol: UDP
+    - name: dns
+      port: 53
+      targetPort: dns
+      protocol: UDP

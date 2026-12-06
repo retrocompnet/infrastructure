@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: relay-us-west
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: relay
+    app.kubernetes.io/instance: relay-us-west
+    app.kubernetes.io/part-of: rcn
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: relay
+    app.kubernetes.io/instance: relay-us-west
+  ports:
+    - name: wg-relay
+      port: 51820
+      targetPort: wg-relay
+      protocol: UDP
+    - name: stun
+      port: 3478
+      targetPort: stun
+      protocol: UDP

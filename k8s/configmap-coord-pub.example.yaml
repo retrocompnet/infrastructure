@@ -1,0 +1,23 @@
+# EXAMPLE TEMPLATE ONLY — DO NOT COMMIT PRODUCTION KEY MATERIAL OR APPLY VERBATIM.
+#
+# Generate `coord-v1.pub.json` using `coord --pub-out coord-v1.pub.json` (or from
+# your offline authority key generation ceremony), then create the ConfigMap out of band:
+#
+#   kubectl -n rcn create configmap rcn-coord-pub \
+#     --from-file=coord-v1.pub.json=/path/to/coord-v1.pub.json \
+#     --dry-run=client -o yaml | kubectl apply -f -
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rcn-coord-pub
+  namespace: rcn
+  labels:
+    app.kubernetes.io/part-of: rcn
+data:
+  coord-v1.pub.json: |
+    {
+      "key_id": "coord-v1",
+      "suite_version": "CRYPTO_SUITE_VERSION_V1",
+      "ecdsa_public_pem": "-----BEGIN PUBLIC KEY-----\nREPLACE_WITH_REAL_ECDSA_P384_PUBLIC_KEY_PEM\n-----END PUBLIC KEY-----\n",
+      "mldsa65_public": "REPLACE_WITH_BASE64_ENCODED_MLDSA65_PUBLIC_KEY"
+    }

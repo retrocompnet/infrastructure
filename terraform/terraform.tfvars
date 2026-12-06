@@ -1,9 +1,9 @@
-DEFAULT_PLAN  = "vc2-1c-1gb"
-DEFAULT_OS_ID = "2625" # Debian 13 (trixie)
+region               = "sjc"
+cluster_label        = "rcn-prod"
+k8s_version          = "v1.32.2+1"
+k8s_node_plan        = "vc2-2c-4gb"
+k8s_ha_controlplanes = false
+k8s_enable_firewall  = true
 
-coord_region = "sjc"
-relay_region = "sjc"
-
-# Supply operator SSH CIDR and Vultr API key via environment or -var flags:
+# Supply your Vultr API key via environment variable or -var flag:
 #   export TF_VAR_VULTR_API_KEY="..."
-#   export TF_VAR_admin_cidr="203.0.113.10/32"

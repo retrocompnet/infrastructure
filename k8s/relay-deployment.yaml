@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay-us-west
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: relay
+    app.kubernetes.io/instance: relay-us-west
+    app.kubernetes.io/part-of: rcn
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: relay
+      app.kubernetes.io/instance: relay-us-west
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: relay
+        app.kubernetes.io/instance: relay-us-west
+        app.kubernetes.io/part-of: rcn
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: ghcr.io/retrocompnet/relay:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen
+            - :51820
+            - --stun-listen
+            - :3478
+            - --coord-addr
+            - coord-public.rcn.svc.cluster.local:9443
+            - --coord-pub-file
+            - /etc/rcn/coord-v1.pub.json
+          ports:
+            - name: wg-relay
+              containerPort: 51820
+              protocol: UDP
+            - name: stun
+              containerPort: 3478
+              protocol: UDP
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: rcn-coord-pub
+              mountPath: /etc/rcn
+              readOnly: true
+      volumes:
+        - name: rcn-coord-pub
+          configMap:
+            name: rcn-coord-pub
+            defaultMode: 0444
