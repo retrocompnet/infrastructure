@@ -6,7 +6,7 @@
 #
 #   podman build -f infrastructure/containers/Containerfile.relay \
 #     --build-arg RELAY_BIN=relay \
-#     -t ghcr.io/retrocompnet/relay:latest <staged-context-dir>
+#     -t ghcr.io/retrocompnet/relay:v0.1.0 <staged-context-dir>
 FROM alpine:3.21
 
 ARG RELAY_BIN=relay

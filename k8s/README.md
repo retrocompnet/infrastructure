@@ -32,12 +32,13 @@ control plane and blind encrypted WireGuard relay on Vultr Kubernetes Engine
    kubectl get nodes
    ```
 
-2. Build and push the container images defined in `../containers/`:
-   - `ghcr.io/retrocompnet/coord:<tag>` (`Containerfile.coord`)
-   - `ghcr.io/retrocompnet/relay:<tag>` (`Containerfile.relay`)
+2. Build and push the container images defined in `../containers/` using semver
+   release tags (e.g. `v0.1.0` — never `:latest` and never raw commit SHAs):
+   - `ghcr.io/retrocompnet/coord:v0.1.0` (`Containerfile.coord`)
+   - `ghcr.io/retrocompnet/relay:v0.1.0` (`Containerfile.relay`)
 
-   Pin immutable release tags (or digests) via a Kustomize overlay or
-   `kustomize edit set image` before deploying to production.
+   Update the pinned semver tags directly or via a Kustomize overlay
+   (`kustomize edit set image`) before deploying to production.
 
 ## 2. Create Namespace, Secrets, and Public Key ConfigMap
 
@@ -65,9 +66,27 @@ kubectl -n rcn create configmap rcn-coord-pub \
   --from-file=coord-v1.pub.json=/secure/path/coord-v1.pub.json
 ```
 
-## 3. Apply Manifests
+## 3. Validate & Apply Manifests
 
-Preview the rendered manifests first, then apply:
+Before applying, run the CUE schema and security/Raft-quorum/zero-key policy
+validation suite (`cue/rcn_k8s.cue`), which checks every raw manifest, the
+rendered `kubectl kustomize` output, and all negative policy fixtures in
+`cue/testdata/`:
+
+```sh
+./cue/validate.sh
+# or via Make:
+make -C cue validate
+```
+
+You can also invoke `cue vet` directly:
+
+```sh
+cue vet -c -d '#Resource' cue/rcn_k8s.cue namespace.yaml coord-*.yaml relay-*.yaml
+kubectl kustomize . | cue vet -c -d '#Resource' cue/rcn_k8s.cue yaml: -
+```
+
+Preview the rendered manifests, then apply:
 
 ```sh
 kubectl kustomize .

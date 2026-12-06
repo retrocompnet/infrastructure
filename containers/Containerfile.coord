@@ -8,7 +8,7 @@
 #   podman build -f infrastructure/containers/Containerfile.coord \
 #     --build-arg COORD_BIN=coord \
 #     --build-arg NOC_BIN=rcn-noc \
-#     -t ghcr.io/retrocompnet/coord:latest <staged-context-dir>
+#     -t ghcr.io/retrocompnet/coord:v0.1.0 <staged-context-dir>
 FROM alpine:3.21
 
 ARG COORD_BIN=coord
