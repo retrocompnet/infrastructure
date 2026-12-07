@@ -5,6 +5,7 @@ metadata:
   namespace: rcn
   labels:
     app.kubernetes.io/name: coord
+    app.kubernetes.io/component: coord
     app.kubernetes.io/part-of: rcn
 spec:
   clusterIP: None
@@ -20,13 +21,34 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  name: coord-internal
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: coord
+    app.kubernetes.io/component: coord
+    app.kubernetes.io/part-of: rcn
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: coord
+  ports:
+    - name: dns
+      port: 53
+      targetPort: dns
+      protocol: UDP
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: coord-public
   namespace: rcn
   labels:
     app.kubernetes.io/name: coord
+    app.kubernetes.io/component: coord
     app.kubernetes.io/part-of: rcn
 spec:
   type: LoadBalancer
+  externalTrafficPolicy: Local
   selector:
     app.kubernetes.io/name: coord
   ports:
@@ -37,8 +59,4 @@ spec:
     - name: stun
       port: 3478
       targetPort: stun
-      protocol: UDP
-    - name: dns
-      port: 53
-      targetPort: dns
       protocol: UDP

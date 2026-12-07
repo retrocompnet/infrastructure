@@ -1,0 +1,139 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: rcn
+  labels:
+    app.kubernetes.io/part-of: rcn
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coord-network-policy
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: coord
+    app.kubernetes.io/component: coord
+    app.kubernetes.io/part-of: rcn
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: coord
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Restrict Raft consensus mTLS strictly to coord StatefulSet peer pods.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: coord
+      ports:
+        - protocol: TCP
+          port: 9444
+    # Allow public gRPC TLS (mTLS control plane) and RFC 5389 STUN.
+    - ports:
+        - protocol: TCP
+          port: 9443
+        - protocol: UDP
+          port: 3478
+    # Restrict internal RCN DNS strictly to in-namespace workloads.
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: UDP
+          port: 5353
+  egress:
+    # Allow Raft consensus mTLS strictly to coord StatefulSet peer pods.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: coord
+      ports:
+        - protocol: TCP
+          port: 9444
+    # Allow cluster DNS resolution for coord-headless peer FQDNs.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow reaper OpenMetrics scrapes and delegated DNS sync over the RCN mgmt overlay.
+    - to:
+        - ipBlock:
+            cidr: 10.253.0.0/16
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: UDP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay-network-policy
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: relay
+    app.kubernetes.io/component: relay
+    app.kubernetes.io/part-of: rcn
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: relay
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Blind encrypted WireGuard UDP relay and STUN.
+    - ports:
+        - protocol: UDP
+          port: 51820
+        - protocol: UDP
+          port: 3478
+  egress:
+    # Allow gRPC TLS allowlist sync strictly to coord pods on 9443/tcp.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: coord
+      ports:
+        - protocol: TCP
+          port: 9443
+    # Allow cluster DNS resolution for coord-public service FQDN.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow blind UDP relay forwarding and STUN replies to public peers
+    # (blocking link-local/metadata, RFC 1918 private/RCN mgmt, loopback,
+    # "this network", CGNAT/shared-address, multicast, and reserved/broadcast CIDRs).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 127.0.0.0/8
+              - 0.0.0.0/8
+              - 100.64.0.0/10
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - protocol: UDP

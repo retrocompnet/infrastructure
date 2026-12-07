@@ -3,6 +3,7 @@ kind: Kustomization
 
 resources:
   - namespace.yaml
+  - networkpolicy.yaml
   - coord-service.yaml
   - coord-statefulset.yaml
   - coord-pdb.yaml

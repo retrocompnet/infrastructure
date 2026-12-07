@@ -13,13 +13,19 @@ control plane and blind encrypted WireGuard relay on Vultr Kubernetes Engine
 - **`coord-headless` (`Service`, `clusterIP: None`)**: provides stable per-pod
   DNS names (`coord-{0,1,2}.coord-headless.rcn.svc.cluster.local:9444`) with
   `publishNotReadyAddresses: true` for Raft peer TLS replication.
-- **`coord-public` (`Service`, `type: LoadBalancer`)**: exposes gRPC TLS
-  (`9443/tcp`), embedded STUN (`3478/udp`), and internal DNS (`53/udp` ->
-  `5353/udp`).
+- **`coord-internal` (`Service`, `type: ClusterIP`)**: exposes internal RCN DNS
+  (`53/udp` -> `5353/udp`) strictly inside the cluster.
+- **`coord-public` (`Service`, `type: LoadBalancer`)**: exposes gRPC mTLS
+  (`9443/tcp`) and embedded STUN (`3478/udp`). Internal DNS is intentionally not
+  exposed publicly.
+- **`networkpolicy.yaml` (`NetworkPolicy`)**: isolates Raft peer mTLS
+  (`9444/tcp`) strictly to `app.kubernetes.io/component: coord` pods and
+  restricts `relay` egress to `coord:9443/tcp`, cluster DNS, and UDP relay/STUN
+  traffic.
 - **`relay-us-west` (`Deployment`, stateless)**: runs the blind encrypted
   WireGuard UDP relay (`51820/udp`) and STUN (`3478/udp`) behind a `LoadBalancer`
-  Service. Mounts **only** the public `rcn-coord-pub` ConfigMap (`coord-v1.pub.json`)
-  and holds zero private keys.
+  Service. Mounts **only** the public `rcn-coord-pub` (`coord-v1.pub.json`) and
+  `rcn-coord-tls-ca` (`ca.crt`) ConfigMaps and holds zero private keys.
 
 ## 1. Prerequisites
 
@@ -53,18 +59,43 @@ kubectl apply -f namespace.yaml
 kubectl -n rcn create secret generic rcn-coord-signing-key \
   --from-file=coord-v1.key=/secure/path/coord-v1.key
 
-# gRPC + Raft peer TLS certificate, private key, and client/peer CA bundle.
-# Include SANs for coord.retrocomp.network and
-# *.coord-headless.rcn.svc.cluster.local.
+# Per-ordinal coordinator gRPC + Raft peer TLS certificates, private keys, and
+# endpoint mTLS client CA bundle. Each replica certificate MUST carry:
+#   - DNS:coord.retrocomp.network
+#   - DNS:coord-<ordinal>.coord-headless.rcn.svc.cluster.local
+#   - URI:spiffe://retrocomp.network/coord/<ordinal+1>
+# (coord-0 -> ID 1, coord-1 -> ID 2, coord-2 -> ID 3).
 kubectl -n rcn create secret generic rcn-coord-tls \
-  --from-file=tls.crt=/secure/path/tls.crt \
-  --from-file=tls.key=/secure/path/tls.key \
-  --from-file=ca.crt=/secure/path/ca.crt
+  --from-file=coord-0.crt=/secure/path/coord-0.crt \
+  --from-file=coord-0.key=/secure/path/coord-0.key \
+  --from-file=coord-1.crt=/secure/path/coord-1.crt \
+  --from-file=coord-1.key=/secure/path/coord-1.key \
+  --from-file=coord-2.crt=/secure/path/coord-2.crt \
+  --from-file=coord-2.key=/secure/path/coord-2.key \
+  --from-file=ca.crt=/secure/path/client-ca.crt
 
-# Public-only pinned authority bundle mounted by relay-us-west (no private keys)
+# Dedicated Raft peer mTLS CA bundle (separate from endpoint client CA)
+kubectl -n rcn create secret generic rcn-coord-raft-tls \
+  --from-file=ca.crt=/secure/path/raft-ca.crt
+
+# Public-only pinned authority bundle and coordinator TLS CA mounted by
+# relay-us-west (zero private keys)
 kubectl -n rcn create configmap rcn-coord-pub \
   --from-file=coord-v1.pub.json=/secure/path/coord-v1.pub.json
+
+kubectl -n rcn create configmap rcn-coord-tls-ca \
+  --from-file=ca.crt=/secure/path/server-ca.crt
 ```
+
+> **Production Raft private-key isolation:** Because Kubernetes `StatefulSet`
+> volume definitions cannot template per-ordinal `Secret` names, the single
+> `rcn-coord-tls` Secret template above is a minimal bootstrap layout where every
+> replica mounts the shared Secret containing all ordinals' keypairs. In
+> production clusters, isolate per-pod Raft and gRPC TLS private keys using the
+> `cert-manager` CSI driver (`csi.cert-manager.io`) or per-replica projected
+> volumes (for example via an external secrets CSI driver or per-pod
+> provisioning) so no single coordinator replica can read another replica's
+> Raft private key.
 
 ## 3. Validate & Apply Manifests
 
@@ -82,7 +113,7 @@ make -C cue validate
 You can also invoke `cue vet` directly:
 
 ```sh
-cue vet -c -d '#Resource' cue/rcn_k8s.cue namespace.yaml coord-*.yaml relay-*.yaml
+cue vet -c -d '#Resource' cue/rcn_k8s.cue namespace.yaml networkpolicy.yaml coord-*.yaml relay-*.yaml
 kubectl kustomize . | cue vet -c -d '#Resource' cue/rcn_k8s.cue yaml: -
 ```
 

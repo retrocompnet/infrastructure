@@ -5,6 +5,7 @@ metadata:
   namespace: rcn
   labels:
     app.kubernetes.io/name: relay
+    app.kubernetes.io/component: relay
     app.kubernetes.io/instance: relay-us-west
     app.kubernetes.io/part-of: rcn
 spec:
@@ -17,6 +18,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: relay
+        app.kubernetes.io/component: relay
         app.kubernetes.io/instance: relay-us-west
         app.kubernetes.io/part-of: rcn
     spec:
@@ -43,6 +45,8 @@ spec:
             - /etc/rcn/coord-v1.pub.json
             - --coord-tls-ca
             - /etc/rcn-tls/ca.crt
+            - --coord-tls-server-name
+            - coord.retrocomp.network
           ports:
             - name: wg-relay
               containerPort: 51820

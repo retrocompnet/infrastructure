@@ -17,9 +17,9 @@ elif command -v cue >/dev/null 2>&1; then
 elif command -v go >/dev/null 2>&1 && [[ -x "$(go env GOPATH)/bin/cue" ]]; then
     CUE_CMD=("$(go env GOPATH)/bin/cue")
 elif command -v go >/dev/null 2>&1; then
-    CUE_CMD=(go run cuelang.org/go/cmd/cue@latest)
+    CUE_CMD=(go run cuelang.org/go/cmd/cue@v0.16.1)
 else
-    echo "ERROR: cue CLI not found (install cue or Go to run cuelang.org/go/cmd/cue@latest)" >&2
+    echo "ERROR: cue CLI not found (install cue or Go to run cuelang.org/go/cmd/cue@v0.16.1)" >&2
     exit 1
 fi
 

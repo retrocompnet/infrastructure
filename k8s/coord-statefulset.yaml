@@ -5,6 +5,7 @@ metadata:
   namespace: rcn
   labels:
     app.kubernetes.io/name: coord
+    app.kubernetes.io/component: coord
     app.kubernetes.io/part-of: rcn
 spec:
   replicas: 3
@@ -19,6 +20,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: coord
+        app.kubernetes.io/component: coord
         app.kubernetes.io/part-of: rcn
     spec:
       automountServiceAccountToken: false
@@ -47,6 +49,10 @@ spec:
           env:
             - name: RAFT_ID_FROM_HOSTNAME
               value: "true"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
           args:
             - --listen
             - :9443
@@ -61,13 +67,15 @@ spec:
             - --key-file
             - /etc/rcn/keys/coord-v1.key
             - --tls-cert
-            - /etc/rcn/tls/tls.crt
+            - /etc/rcn/tls/$(POD_NAME).crt
             - --tls-key
-            - /etc/rcn/tls/tls.key
+            - /etc/rcn/tls/$(POD_NAME).key
             - --tls-client-ca
             - /etc/rcn/tls/ca.crt
+            - --raft-tls-ca
+            - /etc/rcn/raft-tls/ca.crt
             - --auth-mode
-            - wg-ip-or-mtls
+            - mtls
             - --compact-broadcast
             - --enable-reaper
             - --raft-listen
@@ -126,6 +134,9 @@ spec:
             - name: rcn-coord-tls
               mountPath: /etc/rcn/tls
               readOnly: true
+            - name: rcn-coord-raft-tls
+              mountPath: /etc/rcn/raft-tls
+              readOnly: true
       volumes:
         - name: rcn-coord-signing-key
           secret:
@@ -134,6 +145,10 @@ spec:
         - name: rcn-coord-tls
           secret:
             secretName: rcn-coord-tls
+            defaultMode: 0400
+        - name: rcn-coord-raft-tls
+          secret:
+            secretName: rcn-coord-raft-tls
             defaultMode: 0400
   volumeClaimTemplates:
     - metadata:

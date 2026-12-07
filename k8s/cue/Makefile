@@ -1,8 +1,8 @@
 # Makefile for RCN Kubernetes CUE schema & policy validation.
 #
 # Override CUE if cue is not on PATH, e.g.:
-#   make validate CUE="go run cuelang.org/go/cmd/cue@latest"
-CUE ?= $(shell command -v cue 2>/dev/null || echo "go run cuelang.org/go/cmd/cue@latest")
+#   make validate CUE="go run cuelang.org/go/cmd/cue@v0.16.1"
+CUE ?= $(shell command -v cue 2>/dev/null || echo "go run cuelang.org/go/cmd/cue@v0.16.1")
 SCHEMA := rcn_k8s.cue
 K8S_DIR := ..
 
