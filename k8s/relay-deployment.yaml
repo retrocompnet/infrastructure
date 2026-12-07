@@ -41,6 +41,8 @@ spec:
             - coord-public.rcn.svc.cluster.local:9443
             - --coord-pub-file
             - /etc/rcn/coord-v1.pub.json
+            - --coord-tls-ca
+            - /etc/rcn-tls/ca.crt
           ports:
             - name: wg-relay
               containerPort: 51820
@@ -68,8 +70,15 @@ spec:
             - name: rcn-coord-pub
               mountPath: /etc/rcn
               readOnly: true
+            - name: rcn-coord-tls-ca
+              mountPath: /etc/rcn-tls
+              readOnly: true
       volumes:
         - name: rcn-coord-pub
           configMap:
             name: rcn-coord-pub
+            defaultMode: 0444
+        - name: rcn-coord-tls-ca
+          configMap:
+            name: rcn-coord-tls-ca
             defaultMode: 0444
