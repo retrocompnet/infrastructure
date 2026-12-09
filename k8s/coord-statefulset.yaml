@@ -77,7 +77,9 @@ spec:
             - --auth-mode
             - mtls
             - --compact-broadcast
-            - --enable-reaper
+            # Enable --enable-reaper only after a WireGuard overlay gateway routes
+            # 10.253.0.0/16 to the coord pod network; otherwise every metrics scrape
+            # fails and triggers 30-day neglect revocations (see infrastructure/k8s/README.md).
             - --raft-listen
             - :9444
             - --raft-peers

@@ -4,12 +4,22 @@
 # Expected build context contains the prebuilt static Linux binary `relay`
 # (e.g. from `bazel build //relay/cmd/relay` or `CGO_ENABLED=0 go build`):
 #
+# Multi-arch Buildx build (default staged layout: dist/<arch>/relay):
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 \
+#     -f infrastructure/containers/Containerfile.relay \
+#     -t ghcr.io/retrocompnet/relay:v0.1.0 --push <staged-context-dir>
+#
+# Single-arch build (explicit binary path overrides BIN_DIR/TARGETARCH):
+#
 #   podman build -f infrastructure/containers/Containerfile.relay \
 #     --build-arg RELAY_BIN=relay \
 #     -t ghcr.io/retrocompnet/relay:v0.1.0 <staged-context-dir>
-FROM alpine:3.21
+FROM docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-ARG RELAY_BIN=relay
+ARG TARGETARCH
+ARG BIN_DIR=dist
+ARG RELAY_BIN=${BIN_DIR}/${TARGETARCH:-amd64}/relay
 
 RUN apk add --no-cache ca-certificates \
     && addgroup -g 10001 -S rcn \

@@ -1227,7 +1227,10 @@ import (
 		if metadata.name =~ "^relay-" {
 			type?: "ClusterIP" | "NodePort" | "LoadBalancer"
 			if type != _|_ {
-				if type == "LoadBalancer" || type == "NodePort" {
+				if type == "LoadBalancer" {
+					externalTrafficPolicy!: "Local"
+				}
+				if type == "NodePort" {
 					externalTrafficPolicy?: "Local" | "Cluster"
 				}
 				if type == "ClusterIP" {

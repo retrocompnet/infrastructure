@@ -9,6 +9,8 @@ metadata:
     app.kubernetes.io/part-of: rcn
 spec:
   type: LoadBalancer
+  # Preserve real peer UDP source IPs for STUN and WireGuard relay accounting.
+  externalTrafficPolicy: Local
   selector:
     app.kubernetes.io/name: relay
     app.kubernetes.io/instance: relay-us-west

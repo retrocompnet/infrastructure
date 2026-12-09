@@ -5,14 +5,24 @@
 # `rcn-noc`, e.g. from `bazel build //coord/cmd/coord //coord/cmd/rcn-noc` or
 # `CGO_ENABLED=0 go build`) alongside `coord-entrypoint.sh`:
 #
+# Multi-arch Buildx build (default staged layout: dist/<arch>/{coord,rcn-noc}):
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 \
+#     -f infrastructure/containers/Containerfile.coord \
+#     -t ghcr.io/retrocompnet/coord:v0.1.0 --push <staged-context-dir>
+#
+# Single-arch build (explicit binary paths override BIN_DIR/TARGETARCH):
+#
 #   podman build -f infrastructure/containers/Containerfile.coord \
 #     --build-arg COORD_BIN=coord \
 #     --build-arg NOC_BIN=rcn-noc \
 #     -t ghcr.io/retrocompnet/coord:v0.1.0 <staged-context-dir>
-FROM alpine:3.21
+FROM docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-ARG COORD_BIN=coord
-ARG NOC_BIN=rcn-noc
+ARG TARGETARCH
+ARG BIN_DIR=dist
+ARG COORD_BIN=${BIN_DIR}/${TARGETARCH:-amd64}/coord
+ARG NOC_BIN=${BIN_DIR}/${TARGETARCH:-amd64}/rcn-noc
 
 RUN apk add --no-cache ca-certificates \
     && addgroup -g 10001 -S rcn \
