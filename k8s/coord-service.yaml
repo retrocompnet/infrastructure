@@ -36,6 +36,10 @@ spec:
       port: 53
       targetPort: dns
       protocol: UDP
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+      protocol: TCP
 ---
 apiVersion: v1
 kind: Service

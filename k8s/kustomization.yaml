@@ -10,3 +10,4 @@ resources:
   - coord-pdb.yaml
   - relay-deployment.yaml
   - relay-service.yaml
+  - monitoring.yaml

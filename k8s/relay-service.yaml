@@ -23,3 +23,22 @@ spec:
       port: 3478
       targetPort: stun
       protocol: UDP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: relay-metrics
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: relay
+    app.kubernetes.io/component: relay
+    app.kubernetes.io/part-of: rcn
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: relay
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+      protocol: TCP

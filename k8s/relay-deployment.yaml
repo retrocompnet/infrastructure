@@ -32,13 +32,15 @@ spec:
           type: RuntimeDefault
       containers:
         - name: relay
-          image: ghcr.io/retrocompnet/relay:v0.1.1
+          image: ghcr.io/retrocompnet/relay:v0.1.2
           imagePullPolicy: IfNotPresent
           args:
             - --listen
             - :51820
             - --stun-listen
             - :3478
+            - --metrics-listen
+            - :9090
             - --coord-addr
             - coord-public.rcn.svc.cluster.local:9443
             - --coord-pub-file
@@ -54,6 +56,9 @@ spec:
             - name: stun
               containerPort: 3478
               protocol: UDP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001

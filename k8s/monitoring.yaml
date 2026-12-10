@@ -1,0 +1,137 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rcn-prometheus-config
+  namespace: rcn
+  labels:
+    app.kubernetes.io/name: rcn-prometheus-config
+    app.kubernetes.io/component: monitoring
+    app.kubernetes.io/part-of: rcn
+data:
+  scrape_configs.yml: |
+    scrape_configs:
+      - job_name: rcn-coord
+        metrics_path: /metrics
+        scheme: http
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - rcn
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+            action: keep
+            regex: coord
+          - source_labels: [__meta_kubernetes_pod_container_port_number]
+            action: keep
+            regex: "9090"
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+
+      - job_name: rcn-relay
+        metrics_path: /metrics
+        scheme: http
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - rcn
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+            action: keep
+            regex: relay
+          - source_labels: [__meta_kubernetes_pod_container_port_number]
+            action: keep
+            regex: "9090"
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+
+      # Optional overlay endpoint scraping (10.253.0.0/16:80/metrics).
+      # Enable only after a WireGuard overlay gateway routes 10.253.0.0/16 to the
+      # Prometheus scraper network (see infrastructure/k8s/README.md).
+      # - job_name: rcn-endpoints
+      #   metrics_path: /metrics
+      #   scheme: http
+      #   scrape_interval: 60s
+      #   scrape_timeout: 10s
+      #   file_sd_configs:
+      #     - files:
+      #         - /etc/prometheus/targets/rcn-endpoints.yml
+      #   # Target format in /etc/prometheus/targets/rcn-endpoints.yml:
+      #   # - targets:
+      #   #     - 10.253.0.1:80
+      #   #     - 10.253.0.2:80
+  alerts.yml: |
+    groups:
+      - name: rcn.rules
+        rules:
+          - alert: RCNCoordDown
+            expr: absent(rcn_coord_up == 1) or sum(rcn_coord_up) < 2
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "RCN coordinator quorum degraded (< 2 replicas up)"
+              description: "Fewer than 2 coord replicas report rcn_coord_up == 1 for 2m; Raft 2/3 quorum is lost or unreachable."
+
+          - alert: RCNCoordNoLeader
+            expr: sum(rcn_coord_raft_is_leader) != 1
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "RCN coordinator Raft cluster has no single leader"
+              description: "sum(rcn_coord_raft_is_leader) has been != 1 for 2m; control-plane writes and lease renewals are blocked."
+
+          - alert: RCNLeaseRefreshStalled
+            expr: max(rcn_coord_lease_expires_unix) > 0 and (max(rcn_coord_lease_expires_unix) - time()) < 36000
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "RCN coordinator lease refresh stalled (< 10h remaining)"
+              description: "Less than 10h (36000s) remains on the 24h signed allowlist lease, indicating > 14h of missed lease refreshes."
+
+          - alert: RCNRelayLeaseExpired
+            expr: rcn_relay_lease_expired == 1
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "RCN blind relay allowlist lease expired"
+              description: "Relay pod {{ $labels.pod }} reports rcn_relay_lease_expired == 1 and is failing closed against new traffic."
+
+          - alert: RCNEndpointLeaseExpired
+            expr: rcn_lease_expired == 1
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "RCN subscriber endpoint allowlist lease expired"
+              description: "Endpoint {{ $labels.instance }} reports rcn_lease_expired == 1 for 5m."
+
+          - alert: RCNPQPSKCoverageDrop
+            expr: rcn_pq_registered_peers > 0 and rcn_pq_psk_peers < rcn_pq_registered_peers
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "RCN post-quantum PSK coverage below 100%"
+              description: "Fewer peers have an active ML-KEM-1024 WireGuard PSK (rcn_pq_psk_peers) than registered peers (rcn_pq_registered_peers) for 15m."
+
+          - alert: RCNEndpointUnreachable30d
+            expr: up{job="rcn-endpoints"} == 0
+            for: 672h
+            labels:
+              severity: info
+            annotations:
+              summary: "RCN endpoint unreachable for 28 days (approaching 30d neglect reaper)"
+              description: "Endpoint {{ $labels.instance }} has been unreachable for 28d (672h) and will be revoked by the 30-day neglect reaper if not recovered."

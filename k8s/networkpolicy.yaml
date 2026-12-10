@@ -48,6 +48,15 @@ spec:
       ports:
         - protocol: UDP
           port: 5353
+    # Restrict internal Prometheus metrics scrapes strictly to monitoring namespace and in-namespace pods.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 9090
   egress:
     # Allow Raft consensus mTLS strictly to coord StatefulSet peer pods.
     - to:
@@ -100,6 +109,15 @@ spec:
           port: 51820
         - protocol: UDP
           port: 3478
+    # Restrict internal Prometheus metrics scrapes strictly to monitoring namespace and in-namespace pods.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 9090
   egress:
     # Allow gRPC TLS allowlist sync strictly to coord pods on 9443/tcp.
     - to:

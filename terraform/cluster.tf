@@ -7,7 +7,7 @@ resource "vultr_kubernetes" "rcn" {
 
   node_pools {
     label         = "${var.cluster_label}-workers"
-    node_quantity = 3
+    node_quantity = var.k8s_node_quantity
     plan          = var.k8s_node_plan
     auto_scaler   = false
   }

@@ -1,0 +1,29 @@
+# Example remote state backend configuration for Vultr Object Storage (S3-compatible).
+#
+# Usage:
+#   1. Uncomment `backend "s3" {}` in terraform.tf.
+#   2. Copy this file to `backend.hcl` (gitignored) and fill in your bucket & endpoint.
+#   3. Export S3 credentials out-of-band (never commit secrets):
+#        export AWS_ACCESS_KEY_ID="your-vultr-object-storage-access-key"
+#        export AWS_SECRET_ACCESS_KEY="your-vultr-object-storage-secret-key"
+#   4. Initialize Terraform (requires Terraform >= 1.10 for native S3 lockfiles):
+#        terraform init -backend-config=backend.hcl
+
+bucket = "rcn-terraform-state"
+key    = "vke/rcn-prod/terraform.tfstate"
+region = "us-east-1"
+
+endpoints = {
+  s3 = "https://sjc1.vultrobjects.com"
+}
+
+encrypt      = true
+use_lockfile = true
+
+# Required for S3-compatible non-AWS endpoints such as Vultr Object Storage:
+skip_credentials_validation = true
+skip_metadata_api_check     = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_s3_checksum            = true
+use_path_style              = true

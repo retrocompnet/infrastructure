@@ -14,7 +14,8 @@ control plane and blind encrypted WireGuard relay on Vultr Kubernetes Engine
   DNS names (`coord-{0,1,2}.coord-headless.rcn.svc.cluster.local:9444`) with
   `publishNotReadyAddresses: true` for Raft peer TLS replication.
 - **`coord-internal` (`Service`, `type: ClusterIP`)**: exposes internal RCN DNS
-  (`53/udp` -> `5353/udp`) strictly inside the cluster.
+  (`53/udp` -> `5353/udp`) and internal Prometheus metrics (`9090/tcp` ->
+  `9090/tcp`) strictly inside the cluster.
 - **`coord-public` (`Service`, `type: LoadBalancer`)**: exposes gRPC mTLS
   (`9443/tcp`) and embedded STUN (`3478/udp`). Internal DNS is intentionally not
   exposed publicly.
@@ -26,13 +27,22 @@ control plane and blind encrypted WireGuard relay on Vultr Kubernetes Engine
   `URI:spiffe://retrocomp.network/coord/${POD_NAME}` (zero pod TLS private keys
   stored in Kubernetes Secrets).
 - **`networkpolicy.yaml` (`NetworkPolicy`)**: isolates Raft peer mTLS
-  (`9444/tcp`) strictly to `app.kubernetes.io/component: coord` pods and
-  restricts `relay` egress to `coord:9443/tcp`, cluster DNS, and UDP relay/STUN
-  traffic.
+  (`9444/tcp`) strictly to `app.kubernetes.io/component: coord` pods, restricts
+  internal Prometheus `/metrics` (`9090/tcp`) ingress on `coord` and `relay`
+  strictly to namespace `monitoring` and in-namespace pods, and restricts
+  `relay` egress to `coord:9443/tcp`, cluster DNS, and UDP relay/STUN traffic.
 - **`relay-us-west` (`Deployment`, stateless)**: runs the blind encrypted
   WireGuard UDP relay (`51820/udp`) and STUN (`3478/udp`) behind a `LoadBalancer`
-  Service. Mounts **only** the public `rcn-coord-pub` (`coord-v1.pub.json`) and
+  Service (`Service/relay-us-west`), with internal Prometheus metrics exposed
+  separately on `Service/relay-metrics` (`ClusterIP`, `9090/tcp`). Mounts
+  **only** the public `rcn-coord-pub` (`coord-v1.pub.json`) and
   `rcn-coord-tls-ca` (`ca.crt`) ConfigMaps and holds zero private keys.
+- **`monitoring.yaml` (`ConfigMap/rcn-prometheus-config`)**: standard
+  `v1/ConfigMap` (zero CRD dependency) bundling Prometheus `scrape_configs.yml`
+  (pod discovery targeting `coord` and `relay` on internal `9090/tcp`, plus a
+  commented overlay `rcn-endpoints` scrape config for `10.253.0.0/16:80/metrics`)
+  and `alerts.yml` (quorum, Raft leader, lease refresh/expiry, PQ PSK coverage,
+  and 30-day neglect alerts).
 
 ## 1. Prerequisites
 
@@ -199,7 +209,7 @@ make -C cue validate
 You can also invoke `cue vet` directly:
 
 ```sh
-cue vet -c -d '#Resource' cue/rcn_k8s.cue namespace.yaml networkpolicy.yaml cert-manager.yaml coord-*.yaml relay-*.yaml
+cue vet -c -d '#Resource' cue/rcn_k8s.cue namespace.yaml networkpolicy.yaml cert-manager.yaml monitoring.yaml coord-*.yaml relay-*.yaml
 kubectl kustomize . | cue vet -c -d '#Resource' cue/rcn_k8s.cue yaml: -
 ```
 

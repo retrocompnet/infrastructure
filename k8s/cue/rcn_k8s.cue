@@ -406,6 +406,11 @@ import (
 		containerPort!: 5353
 		protocol!:      "UDP"
 		hostPort?:      _|_
+	} | {
+		name!:          "metrics"
+		containerPort!: 9090
+		protocol!:      "TCP"
+		hostPort?:      _|_
 	}
 
 	metadata!: name!: "coord"
@@ -501,7 +506,7 @@ import (
 
 					livenessProbe!:  #Probe
 					readinessProbe!: #Probe
-					ports!: [_coordContainerPort, _coordContainerPort, _coordContainerPort, _coordContainerPort]
+					ports!: [_coordContainerPort, _coordContainerPort, _coordContainerPort, _coordContainerPort, _coordContainerPort]
 					args!: [string, ...string]
 					volumeMounts!: [...#VolumeMount & {
 						mountPath!: _noPathTraversal
@@ -585,13 +590,14 @@ import (
 	_hasCoordRaftPort: true & (len([for p in _c.ports if p.name == "raft" {p}]) == 1)
 	_hasCoordSTUNPort: true & (len([for p in _c.ports if p.name == "stun" {p}]) == 1)
 	_hasCoordDNSPort: true & (len([for p in _c.ports if p.name == "dns" {p}]) == 1)
+	_hasCoordMetricsPort: true & (len([for p in _c.ports if p.name == "metrics" {p}]) == 1)
 
 	// Enforce strict canonical Go flag grammar on coord args using the exact
 	// allowlist of production coord flags (explicitly rejecting --pub-out,
 	// --generate-key, --auto-gen-key, --raft-id, unknown flags, duplicates,
 	// flag terminators, positional tokens, and bare flags swallowing
 	// subsequent flags or empty values).
-	_coordValueFlagNames: "listen|stun-listen|dns-listen|db-path|raft-wal-path|key-file|tls-cert|tls-key|tls-client-ca|raft-tls-ca|auth-mode|raft-listen|raft-peers|max-ips-per-node|max-conns-per-ip|max-conns-global|reaper-interval|neglect-ttl"
+	_coordValueFlagNames: "listen|stun-listen|dns-listen|metrics-listen|db-path|raft-wal-path|key-file|tls-cert|tls-key|tls-client-ca|raft-tls-ca|auth-mode|raft-listen|raft-peers|max-ips-per-node|max-conns-per-ip|max-conns-global|reaper-interval|neglect-ttl"
 	_coordBoolFlagNames:  "compact-broadcast|enable-reaper"
 	_boolFlagRE:          "^--?(" + _coordBoolFlagNames + ")$"
 	_boolInlineFlagRE:    "^--?(" + _coordBoolFlagNames + ")=(true|false)$"
@@ -681,11 +687,12 @@ import (
 		"raft-tls-ca": vals: ["/etc/rcn/tls/ca.crt"]
 		"auth-mode": vals: ["mtls"]
 
-		// Optional STUN and DNS listen flags (when present) must match
-		// their declared containerPorts (:3478 and :5353).
+		// Optional STUN, DNS, and Prometheus metrics listen flags (when present)
+		// must match their declared containerPorts (:3478, :5353, and :9090).
 		for name in [
 			"stun-listen",
 			"dns-listen",
+			"metrics-listen",
 		] {
 			(name): {
 				all: [
@@ -705,6 +712,7 @@ import (
 
 		"stun-listen": vals: [...(string & =~"^(0\\.0\\.0\\.0)?:3478$")]
 		"dns-listen": vals: [...(string & =~"^(0\\.0\\.0\\.0)?:5353$")]
+		"metrics-listen": vals: [...(string & =~"^(0\\.0\\.0\\.0)?:9090$")]
 	}
 
 	// Coordinator SQLite DB and Raft WAL must be distinct paths.
@@ -940,6 +948,11 @@ import (
 		containerPort!: 3478
 		protocol!:      "UDP"
 		hostPort?:      _|_
+	} | {
+		name!:          "metrics"
+		containerPort!: 9090
+		protocol!:      "TCP"
+		hostPort?:      _|_
 	}
 
 	_relayContainerCheck: {
@@ -1013,7 +1026,7 @@ import (
 	// --coord-insecure, unknown flags, duplicates, flag terminators, positional
 	// tokens, empty inline values except --stun-listen=, and bare flags swallowing
 	// subsequent flags or empty values).
-	_relayAllowedFlagNames: "listen|stun-listen|coord-addr|coord-pub-file|coord-tls-ca|coord-tls-server-name|peer-ttl|max-peers"
+	_relayAllowedFlagNames: "listen|stun-listen|metrics-listen|coord-addr|coord-pub-file|coord-tls-ca|coord-tls-server-name|peer-ttl|max-peers"
 	_relayInlineFlagRE:     "^--?(" + _relayAllowedFlagNames + ")=.+$"
 	_relayEmptyOKInlineRE:  "^--?stun-listen=$"
 	_relayBareFlagRE:       "^--?(" + _relayAllowedFlagNames + ")$"
@@ -1095,6 +1108,21 @@ import (
 			]
 			atMostOne: true & (len(all) <= 1 && len(vals) == len(all))
 			vals: [...(string & =~"^(0\\.0\\.0\\.0)?:3478$|^$")]
+		}
+		"metrics-listen": {
+			all: [
+				for a in _c.args
+				if a =~ "^--?metrics-listen($|=)" {a},
+			]
+			vals: [
+				for a in _c.args
+				if a =~ "^--?metrics-listen=" {strings.SplitN(a, "=", 2)[1]},
+				for i, a in _c.args
+				if a =~ "^--?metrics-listen$"
+				if i+1 < len(_c.args) {_c.args[i+1]},
+			]
+			atMostOne: true & (len(all) <= 1 && len(vals) == len(all))
+			vals: [...(string & =~"^(0\\.0\\.0\\.0)?:9090$")]
 		}
 		"coord-addr": {
 			all: [
@@ -1234,12 +1262,26 @@ import (
 			selector!: {
 				"app.kubernetes.io/name"!: "coord"
 			}
-			ports!: [{
-				name?:       #DNS1123Label
+			_coordInternalPort: {
+				name!:       #DNS1123Label
 				port!:       53
 				targetPort!: "dns"
 				protocol!:   "UDP"
-			}]
+			} | {
+				name!:       #DNS1123Label
+				port!:       9090
+				targetPort!: "metrics"
+				protocol!:   "TCP"
+			}
+			ports!: [_coordInternalPort, ..._coordInternalPort]
+			_hasCoordInternalDNS: true & (len([for p in ports if p.port == 53 {p}]) == 1)
+			_atMostOneCoordInternalMetrics: true & (len([for p in ports if p.port == 9090 {p}]) <= 1)
+			_coordInternalPortNames: {
+				for p in ports {
+					(p.name): true
+				}
+			}
+			_uniqueCoordInternalPorts: true & (len(_coordInternalPortNames) == len(ports))
 		}
 		if metadata.name == "coord-public" {
 			type!:                  "LoadBalancer"
@@ -1268,7 +1310,20 @@ import (
 			}
 			_uniqueCoordPublicPorts: true & (len(_coordPublicPortNames) == len(ports))
 		}
-		if metadata.name =~ "^relay-" {
+		if metadata.name == "relay-metrics" {
+			type!:                  "ClusterIP"
+			externalTrafficPolicy?: _|_
+			selector!: {
+				"app.kubernetes.io/name"!: "relay"
+			}
+			ports!: [{
+				name?:       #DNS1123Label
+				port!:       9090
+				targetPort!: "metrics"
+				protocol!:   "TCP"
+			}]
+		}
+		if metadata.name =~ "^relay-" && metadata.name != "relay-metrics" {
 			type?: "ClusterIP" | "NodePort" | "LoadBalancer"
 			if type != _|_ {
 				if type == "LoadBalancer" {
@@ -1349,6 +1404,13 @@ import (
 	metadata!:   #NamespacedMetadata
 	data?: [string]:       string
 	binaryData?: [string]: string
+	if metadata.name == "rcn-prometheus-config" {
+		data!: {
+			"scrape_configs.yml"!: string & !=""
+			"alerts.yml"!:         string & !=""
+			[string]:              string
+		}
+	}
 }
 
 #Secret: {
@@ -1409,6 +1471,19 @@ import (
 	}
 	podSelector?: #LabelSelector
 	ipBlock?:     _|_
+}
+
+#MetricsScraperPeer: {
+	namespaceSelector?: {
+		matchLabels!: {
+			"kubernetes.io/metadata.name"!: "monitoring"
+		}
+		matchExpressions?: _|_
+	}
+	podSelector?: #LabelSelector
+	ipBlock?:     _|_
+
+	_hasSelector: true & (namespaceSelector != _|_ || podSelector != _|_)
 }
 
 #CoordMgmtIPBlockPeer: {
@@ -1497,6 +1572,18 @@ import (
 		port!:     5353
 		endPort?:  _|_
 	}]
+} | {
+	// Internal Prometheus metrics scrapes strictly from monitoring namespace or in-namespace pods on 9090/TCP.
+	from!: [#MetricsScraperPeer, ...#MetricsScraperPeer]
+	ports!: [{
+		protocol!: "TCP"
+		port!:     9090
+		endPort?:  _|_
+	}, ...{
+		protocol!: "TCP"
+		port!:     9090
+		endPort?:  _|_
+	}]
 }
 
 #CoordEgressRule: {
@@ -1547,6 +1634,18 @@ import (
 		endPort?:  _|_
 	}
 	ports!: [_relayInPort, ..._relayInPort]
+} | {
+	// Internal Prometheus metrics scrapes strictly from monitoring namespace or in-namespace pods on 9090/TCP.
+	from!: [#MetricsScraperPeer, ...#MetricsScraperPeer]
+	ports!: [{
+		protocol!: "TCP"
+		port!:     9090
+		endPort?:  _|_
+	}, ...{
+		protocol!: "TCP"
+		port!:     9090
+		endPort?:  _|_
+	}]
 }
 
 #RelayEgressRule: {
@@ -1693,6 +1792,7 @@ import (
 	_hasNetworkPolicy: true & list.Contains(resources, "networkpolicy.yaml")
 	_hasCertManager:   true & list.Contains(resources, "cert-manager.yaml")
 	_hasCoordPDB:      true & list.Contains(resources, "coord-pdb.yaml")
+	_hasMonitoring:    true & list.Contains(resources, "monitoring.yaml")
 	images?: [...{
 		name!:    "ghcr.io/retrocompnet/coord" | "ghcr.io/retrocompnet/relay"
 		newName?: name

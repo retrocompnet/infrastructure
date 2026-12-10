@@ -44,7 +44,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: coord
-          image: ghcr.io/retrocompnet/coord:v0.1.1
+          image: ghcr.io/retrocompnet/coord:v0.1.2
           imagePullPolicy: IfNotPresent
           env:
             - name: RAFT_ID_FROM_HOSTNAME
@@ -60,6 +60,8 @@ spec:
             - :3478
             - --dns-listen
             - :5353
+            - --metrics-listen
+            - :9090
             - --db-path
             - /var/lib/rcn/coord.db
             - --raft-wal-path
@@ -97,6 +99,9 @@ spec:
             - name: dns
               containerPort: 5353
               protocol: UDP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
