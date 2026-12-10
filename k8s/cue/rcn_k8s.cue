@@ -9,6 +9,7 @@ package rcnk8s
 import (
 	"list"
 	"net"
+	"strconv"
 	"strings"
 )
 
@@ -197,6 +198,33 @@ import (
 	sizeLimit?: #MemoryQuantity
 }
 
+// Ephemeral per-pod TLS volume issued via cert-manager CSI driver (zero pod
+// TLS private keys persisted in Kubernetes Secrets/etcd).
+#CSIVolumeSource: {
+	driver!:   "csi.cert-manager.io"
+	readOnly!: true
+	volumeAttributes!: {
+		"csi.cert-manager.io/issuer-name"!:        "rcn-raft-ca"
+		"csi.cert-manager.io/issuer-kind"!:        "Issuer"
+		"csi.cert-manager.io/issuer-group"!:       "cert-manager.io"
+		"csi.cert-manager.io/common-name"!:        "${POD_NAME}"
+		dnsNames="csi.cert-manager.io/dns-names"!: string & =~"^[^,\\s]+(,[^,\\s]+)*$"
+		"csi.cert-manager.io/ip-sans"!:            "10.254.254.254"
+		"csi.cert-manager.io/uri-sans"!:           "spiffe://retrocomp.network/coord/${POD_NAME}"
+		"csi.cert-manager.io/key-algorithm"!:      "ECDSA"
+		"csi.cert-manager.io/key-size"!:           "384"
+		"csi.cert-manager.io/key-usages"!:         "server auth,client auth"
+		"csi.cert-manager.io/duration"!:           string & =~"^([1-9]|[1-9][0-9]|[1-6][0-9]{2}|7[01][0-9]|720)h$"
+		"csi.cert-manager.io/fs-group"!:           "10001"
+
+		_dnsEntries:          strings.Split(dnsNames, ",")
+		_exactCoordDNSCount:  true & (len(_dnsEntries) == 3)
+		_hasCoordPublicDNS:   true & list.Contains(_dnsEntries, "coord.retrocomp.network")
+		_hasCoordHeadlessDNS: true & list.Contains(_dnsEntries, "${POD_NAME}.coord-headless.rcn.svc.cluster.local")
+		_hasCoordSvcDNS:      true & list.Contains(_dnsEntries, "coord-public.rcn.svc.cluster.local")
+	}
+}
+
 #Volume: {
 	name!:   #DNS1123Label
 	secret!: #SecretVolumeSource
@@ -206,6 +234,9 @@ import (
 } | {
 	name!:     #DNS1123Label
 	emptyDir!: #EmptyDirVolumeSource
+} | {
+	name!: #DNS1123Label
+	csi!:  #CSIVolumeSource
 }
 
 // Blind Relay Zero-Key Isolation (Rocq `no_central_data_termination`):
@@ -257,10 +288,17 @@ import (
 		_uniqueVolNames: true & (len(_volNames) == len(volumes))
 	}
 
-	// Collect all declared secret volume names to enforce readOnly mounts.
+	// Collect all declared secret and CSI volume names to enforce readOnly mounts.
 	_secretVols: {
 		if volumes != _|_ {
 			for v in volumes if v.secret != _|_ {
+				(v.name): true
+			}
+		}
+	}
+	_csiVols: {
+		if volumes != _|_ {
+			for v in volumes if v.csi != _|_ {
 				(v.name): true
 			}
 		}
@@ -269,7 +307,7 @@ import (
 	_checkedContainer: #Container & {
 		volumeMounts?: [...{
 			name!: #DNS1123Label
-			if _secretVols[name] != _|_ {
+			if _secretVols[name] != _|_ || _csiVols[name] != _|_ {
 				readOnly!: true
 			}
 		}]
@@ -331,13 +369,10 @@ import (
 	let _podSpec = spec.template.spec
 	let _c = _podSpec.containers[0]
 
-	_noPathTraversal:   !~"\\.\\." & !~"//" & !~"/\\.((/|$))"
-	_noEnvExpand:       !~"\\$\\("
-	_varDataPath:       string & =~"^/var/lib/rcn/\\S+$" & _noPathTraversal & _noEnvExpand
-	_keysStaticPath:    string & =~"^/etc/rcn/keys/\\S+$" & _noPathTraversal & _noEnvExpand
-	_tlsPodPath:        string & =~"^/etc/rcn/tls/\\S+$" & _noPathTraversal
-	_tlsStaticPath:     string & =~"^/etc/rcn/tls/\\S+$" & _noPathTraversal & _noEnvExpand
-	_raftTLSStaticPath: string & =~"^/etc/rcn/raft-tls/\\S+$" & _noPathTraversal & _noEnvExpand
+	_noPathTraversal: !~"\\.\\." & !~"//" & !~"/\\.((/|$))"
+	_noEnvExpand:     !~"\\$\\("
+	_varDataPath:     string & =~"^/var/lib/rcn/\\S+$" & _noPathTraversal & _noEnvExpand
+	_keysStaticPath:  string & =~"^/etc/rcn/keys/\\S+$" & _noPathTraversal & _noEnvExpand
 
 	_coordPodAffinityTerm: {
 		labelSelector!: {
@@ -510,11 +545,23 @@ import (
 	_noInitContainers: true & (_podSpec.initContainers == _|_)
 	_singleContainer:  true & (len(_podSpec.containers) == 1)
 
-	// Map each declared Secret volume name to its backing secretName.
+	// Map each declared Secret, CSI, and ConfigMap volume name to its backing target.
 	_secretNameByVol: {
 		for v in _podSpec.volumes
 		if v.secret != _|_ {
 			(v.name): v.secret.secretName
+		}
+	}
+	_csiDriverByVol: {
+		for v in _podSpec.volumes
+		if v.csi != _|_ {
+			(v.name): v.csi.driver
+		}
+	}
+	_configMapNameByVol: {
+		for v in _podSpec.volumes
+		if v.configMap != _|_ {
+			(v.name): v.configMap.name
 		}
 	}
 
@@ -628,10 +675,10 @@ import (
 		"raft-listen": vals: [string & =~"^(0\\.0\\.0\\.0)?:9444$"]
 		"raft-peers": vals: [string & =~"^\\S+$" & _noEnvExpand]
 		"key-file": vals: [_keysStaticPath]
-		"tls-cert": vals: [_tlsPodPath]
-		"tls-key": vals: [_tlsPodPath]
-		"tls-client-ca": vals: [_tlsStaticPath]
-		"raft-tls-ca": vals: [_raftTLSStaticPath]
+		"tls-cert": vals: ["/etc/rcn/tls/tls.crt"]
+		"tls-key": vals: ["/etc/rcn/tls/tls.key"]
+		"tls-client-ca": vals: ["/etc/rcn/client-ca/ca.crt"]
+		"raft-tls-ca": vals: ["/etc/rcn/tls/ca.crt"]
 		"auth-mode": vals: ["mtls"]
 
 		// Optional STUN and DNS listen flags (when present) must match
@@ -685,22 +732,8 @@ import (
 		if len(_peers) == spec.replicas && len(_matchedExpected) == spec.replicas {true},
 	]) == 1)
 
-	// Require $(POD_NAME) in BOTH tls-cert and tls-key (e.g. /etc/rcn/tls/$(POD_NAME).crt),
-	// while rejecting Kubernetes-escaped $$(POD_NAME) and any other '$' expansion.
-	_validTLSCertEnv: true & (len([
-		for v in _flags["tls-cert"].vals
-		if strings.Contains(v, "$(POD_NAME)") &&
-			!strings.Contains(v, "$$") &&
-			!strings.Contains(strings.Replace(v, "$(POD_NAME)", "", -1), "$") {v},
-	]) == 1)
-	_validTLSKeyEnv: true & (len([
-		for v in _flags["tls-key"].vals
-		if strings.Contains(v, "$(POD_NAME)") &&
-			!strings.Contains(v, "$$") &&
-			!strings.Contains(strings.Replace(v, "$(POD_NAME)", "", -1), "$") {v},
-	]) == 1)
-
-	// Raft peer CA and client mTLS CA must be distinct paths.
+	// Raft peer CA (/etc/rcn/tls/ca.crt) and offline client mTLS CA
+	// (/etc/rcn/client-ca/ca.crt) must remain distinct paths.
 	_distinctClientAndRaftCA: true & (len([
 		for r in _flags["raft-tls-ca"].vals
 		for c in _flags["tls-client-ca"].vals
@@ -747,52 +780,48 @@ import (
 		len(_rcnDataExactRWOMounts) == 1 &&
 		len(_rcnDataReadOnlyMounts) == 0)
 
-	// Forbid any extra Secret volumes beyond the 3 required distinct coord Secrets.
+	// Exactly 1 Secret volume (rcn-coord-signing-key, defaultMode 0400 via
+	// #SecretVolumeSource). Blocks mounting rcn-raft-ca-keypair or any extra Secret.
 	_allSecretVols: [
 		for v in _podSpec.volumes
 		if v.secret != _|_ {v},
 	]
 	_allowedCoordSecretVols: [
 		for v in _allSecretVols
-		if v.secret.secretName == "rcn-coord-signing-key" ||
-			v.secret.secretName == "rcn-coord-tls" ||
-			v.secret.secretName == "rcn-coord-raft-tls" {v},
+		if v.secret.secretName == "rcn-coord-signing-key" {v},
 	]
-	_exactThreeCoordSecretVols: true & (len(_allSecretVols) == 3 && len(_allowedCoordSecretVols) == 3)
+	_exactOneCoordSecretVol: true & (len(_allSecretVols) == 1 && len(_allowedCoordSecretVols) == 1)
 
-	// Client TLS (/etc/rcn/tls), Raft peer TLS (/etc/rcn/raft-tls), and
-	// signing keys (/etc/rcn/keys) MUST be mounted from 3 pairwise-distinct
-	// readOnly Secret volumes (defaultMode: 0400) backed by 3 pairwise-distinct
-	// Secret objects, with no nested/shadowing mounts underneath any directory.
-	_tlsDirMounts: [
-		for m in _c.volumeMounts
-		if m.mountPath =~ "^/etc/rcn/tls(/|$)" {m},
+	// Exactly 1 CSI volume (csi.cert-manager.io, readOnly: true via #CSIVolumeSource).
+	_allCSIVols: [
+		for v in _podSpec.volumes
+		if v.csi != _|_ {v},
 	]
-	_raftTLSDirMounts: [
-		for m in _c.volumeMounts
-		if m.mountPath =~ "^/etc/rcn/raft-tls(/|$)" {m},
+	_exactOneCoordCSIVol: true & (len(_allCSIVols) == 1)
+
+	// Mandatory ConfigMap volume for the isolated offline endpoint mTLS client CA.
+	_clientCAConfigMapVols: [
+		for v in _podSpec.volumes
+		if v.configMap != _|_
+		if v.configMap.name == "rcn-coord-client-ca" {v},
 	]
+	_hasClientCAConfigMapVol: true & (len(_clientCAConfigMapVols) == 1)
+
+	// Signing keys (/etc/rcn/keys), per-pod cert-manager CSI TLS (/etc/rcn/tls),
+	// and offline endpoint mTLS client CA (/etc/rcn/client-ca) MUST be mounted
+	// readOnly from their exact distinct backing volumes, with no nested or
+	// shadowing mounts underneath any directory.
 	_keysDirMounts: [
 		for m in _c.volumeMounts
 		if m.mountPath =~ "^/etc/rcn/keys(/|$)" {m},
 	]
-	_tlsExactMounts: [
-		for m in _tlsDirMounts
-		if m.mountPath == "/etc/rcn/tls"
-		if m.subPath == _|_
-		if m.readOnly != _|_
-		if m.readOnly == true
-		if _secretNameByVol[m.name] != _|_
-		if _secretNameByVol[m.name] == "rcn-coord-tls" {m},
+	_tlsDirMounts: [
+		for m in _c.volumeMounts
+		if m.mountPath =~ "^/etc/rcn/tls(/|$)" {m},
 	]
-	_raftTLSExactMounts: [
-		for m in _raftTLSDirMounts
-		if m.mountPath == "/etc/rcn/raft-tls"
-		if m.subPath == _|_
-		if m.readOnly != _|_
-		if m.readOnly == true
-		if _secretNameByVol[m.name] != _|_
-		if _secretNameByVol[m.name] == "rcn-coord-raft-tls" {m},
+	_clientCADirMounts: [
+		for m in _c.volumeMounts
+		if m.mountPath =~ "^/etc/rcn/client-ca(/|$)" {m},
 	]
 	_keysExactMounts: [
 		for m in _keysDirMounts
@@ -803,21 +832,36 @@ import (
 		if _secretNameByVol[m.name] != _|_
 		if _secretNameByVol[m.name] == "rcn-coord-signing-key" {m},
 	]
-	_distinctCoordSecretMounts: true & (
-		len(_tlsDirMounts) == 1 &&
-		len(_raftTLSDirMounts) == 1 &&
+	_tlsExactMounts: [
+		for m in _tlsDirMounts
+		if m.mountPath == "/etc/rcn/tls"
+		if m.subPath == _|_
+		if m.readOnly != _|_
+		if m.readOnly == true
+		if _csiDriverByVol[m.name] != _|_
+		if _csiDriverByVol[m.name] == "csi.cert-manager.io" {m},
+	]
+	_clientCAExactMounts: [
+		for m in _clientCADirMounts
+		if m.mountPath == "/etc/rcn/client-ca"
+		if m.subPath == _|_
+		if m.readOnly != _|_
+		if m.readOnly == true
+		if _configMapNameByVol[m.name] != _|_
+		if _configMapNameByVol[m.name] == "rcn-coord-client-ca" {m},
+	]
+	_validCoordCryptoMounts: true & (
 		len(_keysDirMounts) == 1 &&
-		len(_tlsExactMounts) == 1 &&
-		len(_raftTLSExactMounts) == 1 &&
+		len(_tlsDirMounts) == 1 &&
+		len(_clientCADirMounts) == 1 &&
 		len(_keysExactMounts) == 1 &&
+		len(_tlsExactMounts) == 1 &&
+		len(_clientCAExactMounts) == 1 &&
 		len([
-			for tm in _tlsExactMounts
-			for rm in _raftTLSExactMounts
 			for km in _keysExactMounts
-			if tm.name != rm.name && tm.name != km.name && rm.name != km.name &&
-				_secretNameByVol[tm.name] != _secretNameByVol[rm.name] &&
-				_secretNameByVol[tm.name] != _secretNameByVol[km.name] &&
-				_secretNameByVol[rm.name] != _secretNameByVol[km.name] {true},
+			for tm in _tlsExactMounts
+			for cm in _clientCAExactMounts
+			if km.name != tm.name && km.name != cm.name && tm.name != cm.name {true},
 		]) == 1)
 }
 
@@ -1586,6 +1630,54 @@ import (
 	}
 }
 
+#CertManagerIssuer: {
+	apiVersion!: "cert-manager.io/v1"
+	kind!:       "Issuer"
+	metadata!: #NamespacedMetadata & {
+		name!: "rcn-raft-selfsigned" | "rcn-raft-ca"
+	}
+	spec!: {
+		if metadata.name == "rcn-raft-selfsigned" {
+			selfSigned!: {}
+			ca?: _|_
+		}
+		if metadata.name == "rcn-raft-ca" {
+			ca!: {
+				secretName!: "rcn-raft-ca-keypair"
+			}
+			selfSigned?: _|_
+		}
+	}
+}
+
+#CertManagerCertificate: {
+	apiVersion!: "cert-manager.io/v1"
+	kind!:       "Certificate"
+	metadata!: #NamespacedMetadata & {
+		name!: "rcn-raft-ca"
+	}
+	spec!: {
+		isCA!:                        true
+		commonName!:                  string & !=""
+		secretName!:                  "rcn-raft-ca-keypair"
+		duration!:                    string & =~"^[1-9][0-9]*h$"
+		renewBefore!:                 string & =~"^[1-9][0-9]*h$"
+		_durationHours:               strconv.Atoi(strings.TrimSuffix(duration, "h"))
+		_renewBeforeHours:            strconv.Atoi(strings.TrimSuffix(renewBefore, "h"))
+		_renewBeforeLessThanDuration: true & (_renewBeforeHours < _durationHours)
+		privateKey!: {
+			algorithm!:      "ECDSA"
+			size!:           384
+			rotationPolicy!: "Never"
+		}
+		issuerRef!: {
+			name!:  "rcn-raft-selfsigned"
+			kind!:  "Issuer"
+			group!: "cert-manager.io"
+		}
+	}
+}
+
 #Kustomization: {
 	apiVersion!:    "kustomize.config.k8s.io/v1beta1"
 	kind!:          "Kustomization"
@@ -1599,6 +1691,7 @@ import (
 	_uniqueResources:  true & (len(_resourceNames) == len(resources))
 	_hasNamespace:     true & list.Contains(resources, "namespace.yaml")
 	_hasNetworkPolicy: true & list.Contains(resources, "networkpolicy.yaml")
+	_hasCertManager:   true & list.Contains(resources, "cert-manager.yaml")
 	_hasCoordPDB:      true & list.Contains(resources, "coord-pdb.yaml")
 	images?: [...{
 		name!:    "ghcr.io/retrocompnet/coord" | "ghcr.io/retrocompnet/relay"
@@ -1622,7 +1715,7 @@ import (
 
 #Resource: {
 	apiVersion!: string
-	kind!:       "Namespace" | "StatefulSet" | "Deployment" | "Service" | "PodDisruptionBudget" | "ConfigMap" | "Secret" | "NetworkPolicy" | "Kustomization"
+	kind!:       "Namespace" | "StatefulSet" | "Deployment" | "Service" | "PodDisruptionBudget" | "ConfigMap" | "Secret" | "NetworkPolicy" | "Kustomization" | "Issuer" | "Certificate"
 
 	if kind == "Namespace" {
 		#Namespace
@@ -1650,5 +1743,11 @@ import (
 	}
 	if kind == "Kustomization" {
 		#Kustomization
+	}
+	if kind == "Issuer" {
+		#CertManagerIssuer
+	}
+	if kind == "Certificate" {
+		#CertManagerCertificate
 	}
 }

@@ -18,6 +18,13 @@ control plane and blind encrypted WireGuard relay on Vultr Kubernetes Engine
 - **`coord-public` (`Service`, `type: LoadBalancer`)**: exposes gRPC mTLS
   (`9443/tcp`) and embedded STUN (`3478/udp`). Internal DNS is intentionally not
   exposed publicly.
+- **`cert-manager.yaml` (`Issuer`, `Certificate`)**: provisions the in-cluster
+  ECDSA P-384 Raft & coordinator server CA (`rcn-raft-selfsigned` ->
+  `Certificate/rcn-raft-ca` -> `Issuer/rcn-raft-ca`). Each `coord` pod mounts an
+  ephemeral `csi.cert-manager.io` volume at `/etc/rcn/tls` that generates a
+  unique per-pod keypair in node memory with
+  `URI:spiffe://retrocomp.network/coord/${POD_NAME}` (zero pod TLS private keys
+  stored in Kubernetes Secrets).
 - **`networkpolicy.yaml` (`NetworkPolicy`)**: isolates Raft peer mTLS
   (`9444/tcp`) strictly to `app.kubernetes.io/component: coord` pods and
   restricts `relay` egress to `coord:9443/tcp`, cluster DNS, and UDP relay/STUN
@@ -78,11 +85,48 @@ control plane and blind encrypted WireGuard relay on Vultr Kubernetes Engine
    Update the pinned semver tags directly or via a Kustomize overlay
    (`kustomize edit set image`) before deploying to production.
 
-## 2. Create Namespace, Secrets, and Public Key ConfigMap
+3. Install `cert-manager` and `cert-manager-csi-driver` on the VKE cluster so
+   `coord` pods can mount ephemeral per-pod TLS certificates via
+   `csi.cert-manager.io`:
+
+   ```sh
+   helm repo add jetstack https://charts.jetstack.io --force-update
+
+   helm upgrade --install cert-manager jetstack/cert-manager \
+     --namespace cert-manager --create-namespace \
+     --set crds.enabled=true
+
+   helm upgrade --install cert-manager-csi-driver jetstack/cert-manager-csi-driver \
+     --namespace cert-manager --wait
+   ```
+
+## 2. Create Namespace, CA Bootstrap, Signing Key, and Public ConfigMaps
 
 The `*.example.yaml` files are placeholder templates and are intentionally
-excluded from `kustomization.yaml`. Bootstrap real cryptographic material out of
-band on an offline NOC workstation with `rcn-noc` before applying the workloads:
+excluded from `kustomization.yaml`.
+
+First, bootstrap the namespace and the automatic in-cluster Raft & coordinator
+server CA (`cert-manager.yaml`), then copy its public `ca.crt` into
+`ConfigMap/rcn-coord-tls-ca` (for blind relays and subscriber endpoints):
+
+```sh
+kubectl apply -f namespace.yaml
+kubectl apply -f cert-manager.yaml
+
+# Wait for cert-manager to mint the ECDSA P-384 Raft & coordinator server CA:
+kubectl -n rcn wait --for=condition=Ready certificate/rcn-raft-ca --timeout=120s
+
+# Export ONLY the public CA certificate from Secret/rcn-raft-ca-keypair for
+# blind relays (ConfigMap/rcn-coord-tls-ca) and subscriber endpoints:
+kubectl -n rcn get secret rcn-raft-ca-keypair -o jsonpath='{.data.ca\.crt}' \
+  | base64 -d > raft-ca.crt
+
+kubectl -n rcn create configmap rcn-coord-tls-ca \
+  --from-file=ca.crt=raft-ca.crt
+```
+
+Next, bootstrap the offline authority signing key and isolated endpoint mTLS
+client CA on an offline NOC workstation with `rcn-noc`:
 
 ```sh
 # 1. Generate the CRYPTO_SUITE_VERSION_V1 hybrid authority signing key:
@@ -91,40 +135,16 @@ rcn-noc gen-key \
   --pub-out /secure/path/coord-v1.pub.json \
   --key-id coord-v1
 
-# 2. Generate two separate ECDSA P-384 CAs:
-#    - raft-ca: signs coordinator server + Raft peer leaf certs (loaded into
-#      Secret/rcn-coord-raft-tls, ConfigMap/rcn-coord-tls-ca, and endpoint /etc/rcn/tls/ca.crt)
-#    - client-ca: signs subscriber endpoint mTLS client certs (loaded into
-#      Secret/rcn-coord-tls as ca.crt; isolated from Raft peer auth)
-rcn-noc gen-ca \
-  --common-name "Retrocomp Network Coord Raft CA" \
-  --valid-days 3650 \
-  --cert-out /secure/path/raft-ca.crt \
-  --key-out /secure/path/raft-ca.key
-
+# 2. Generate the isolated offline endpoint mTLS client CA (mounted read-only on
+#    coord as ConfigMap/rcn-coord-client-ca at /etc/rcn/client-ca/ca.crt;
+#    strictly separate from the in-cluster cert-manager Raft CA):
 rcn-noc gen-ca \
   --common-name "Retrocomp Network Endpoint Client CA" \
   --valid-days 3650 \
   --cert-out /secure/path/client-ca.crt \
   --key-out /secure/path/client-ca.key
 
-# 3. Issue per-ordinal coordinator certificates (id = ordinal + 1; each cert embeds
-#    URI:spiffe://retrocomp.network/coord/<id>):
-for ordinal in 0 1 2; do
-  id=$((ordinal + 1))
-  rcn-noc issue-cert \
-    --ca-cert /secure/path/raft-ca.crt \
-    --ca-key /secure/path/raft-ca.key \
-    --role coord \
-    --id "$id" \
-    --dns-names "coord.retrocomp.network,coord-${ordinal}.coord-headless.rcn.svc.cluster.local,coord-public.rcn.svc.cluster.local" \
-    --ip-addrs 10.254.254.254 \
-    --valid-days 365 \
-    --cert-out "/secure/path/coord-${ordinal}.crt" \
-    --key-out "/secure/path/coord-${ordinal}.key"
-done
-
-# 4. Issue per-subscriber endpoint mTLS client certs during onboarding (--auth-mode mtls;
+# 3. Issue per-subscriber endpoint mTLS client certs during onboarding (--auth-mode mtls;
 #    embeds URI:spiffe://retrocomp.network/node/<node_id>):
 rcn-noc issue-cert \
   --ca-cert /secure/path/client-ca.crt \
@@ -136,52 +156,32 @@ rcn-noc issue-cert \
   --key-out /secure/path/node-42.key
 ```
 
-Then load the Secrets and public ConfigMaps into namespace `rcn`:
+Then load the signing key Secret and public ConfigMaps into namespace `rcn`:
 
 ```sh
-kubectl apply -f namespace.yaml
-
-# Hybrid ECDSA P-384 + ML-DSA-65 authority signing key (shared across Raft replicas)
+# Hybrid ECDSA P-384 + ML-DSA-65 authority signing key (only Secret mounted by coord)
 kubectl -n rcn create secret generic rcn-coord-signing-key \
   --from-file=coord-v1.key=/secure/path/coord-v1.key
 
-# Per-ordinal coordinator gRPC + Raft peer TLS certificates, private keys, and
-# endpoint mTLS client CA bundle. Each replica certificate MUST carry:
-#   - DNS:coord.retrocomp.network
-#   - DNS:coord-<ordinal>.coord-headless.rcn.svc.cluster.local
-#   - URI:spiffe://retrocomp.network/coord/<ordinal+1>
-# (coord-0 -> ID 1, coord-1 -> ID 2, coord-2 -> ID 3).
-kubectl -n rcn create secret generic rcn-coord-tls \
-  --from-file=coord-0.crt=/secure/path/coord-0.crt \
-  --from-file=coord-0.key=/secure/path/coord-0.key \
-  --from-file=coord-1.crt=/secure/path/coord-1.crt \
-  --from-file=coord-1.key=/secure/path/coord-1.key \
-  --from-file=coord-2.crt=/secure/path/coord-2.crt \
-  --from-file=coord-2.key=/secure/path/coord-2.key \
+# Isolated offline endpoint mTLS client CA bundle (public cert only, mounted at /etc/rcn/client-ca)
+kubectl -n rcn create configmap rcn-coord-client-ca \
   --from-file=ca.crt=/secure/path/client-ca.crt
 
-# Dedicated Raft peer mTLS CA bundle (separate from endpoint client CA)
-kubectl -n rcn create secret generic rcn-coord-raft-tls \
-  --from-file=ca.crt=/secure/path/raft-ca.crt
-
-# Public-only pinned authority bundle and coordinator server TLS CA mounted by
-# relay-us-west (zero private keys)
+# Public-only pinned authority bundle mounted by relay-us-west (zero private keys)
 kubectl -n rcn create configmap rcn-coord-pub \
   --from-file=coord-v1.pub.json=/secure/path/coord-v1.pub.json
-
-kubectl -n rcn create configmap rcn-coord-tls-ca \
-  --from-file=ca.crt=/secure/path/raft-ca.crt
 ```
 
-> **Production Raft private-key isolation:** Because Kubernetes `StatefulSet`
-> volume definitions cannot template per-ordinal `Secret` names, the single
-> `rcn-coord-tls` Secret template above is a minimal bootstrap layout where every
-> replica mounts the shared Secret containing all ordinals' keypairs. In
-> production clusters, isolate per-pod Raft and gRPC TLS private keys using the
-> `cert-manager` CSI driver (`csi.cert-manager.io`) or per-replica projected
-> volumes (for example via an external secrets CSI driver or per-pod
-> provisioning) so no single coordinator replica can read another replica's
-> Raft private key.
+> **Per-pod Raft & TLS private-key isolation (`csi.cert-manager.io`):** Each
+> `coord` replica receives a unique, short-lived (`168h`) ECDSA P-384 keypair
+> generated in node memory by `cert-manager-csi-driver` with
+> `URI:spiffe://retrocomp.network/coord/${POD_NAME}` and mounted read-only at
+> `/etc/rcn/tls`. No coordinator TLS private key is persisted to Kubernetes
+> `Secret` objects in etcd, no replica can read another replica's TLS private
+> key, and `coord` mounts only a single `Secret` (`rcn-coord-signing-key`).
+> Endpoint mTLS client authentication uses the separate offline CA in
+> `ConfigMap/rcn-coord-client-ca`, while blind relays mount zero `Secret` and
+> zero CSI volumes.
 
 ## 3. Validate & Apply Manifests
 
@@ -199,7 +199,7 @@ make -C cue validate
 You can also invoke `cue vet` directly:
 
 ```sh
-cue vet -c -d '#Resource' cue/rcn_k8s.cue namespace.yaml networkpolicy.yaml coord-*.yaml relay-*.yaml
+cue vet -c -d '#Resource' cue/rcn_k8s.cue namespace.yaml networkpolicy.yaml cert-manager.yaml coord-*.yaml relay-*.yaml
 kubectl kustomize . | cue vet -c -d '#Resource' cue/rcn_k8s.cue yaml: -
 ```
 

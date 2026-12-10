@@ -1,0 +1,42 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: rcn-raft-selfsigned
+  namespace: rcn
+  labels:
+    app.kubernetes.io/part-of: rcn
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: rcn-raft-ca
+  namespace: rcn
+  labels:
+    app.kubernetes.io/part-of: rcn
+spec:
+  isCA: true
+  commonName: "Retrocomp Network Raft & Coord Server CA"
+  secretName: rcn-raft-ca-keypair
+  duration: 87600h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Never
+  issuerRef:
+    name: rcn-raft-selfsigned
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: rcn-raft-ca
+  namespace: rcn
+  labels:
+    app.kubernetes.io/part-of: rcn
+spec:
+  ca:
+    secretName: rcn-raft-ca-keypair

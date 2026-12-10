@@ -67,13 +67,13 @@ spec:
             - --key-file
             - /etc/rcn/keys/coord-v1.key
             - --tls-cert
-            - /etc/rcn/tls/$(POD_NAME).crt
+            - /etc/rcn/tls/tls.crt
             - --tls-key
-            - /etc/rcn/tls/$(POD_NAME).key
+            - /etc/rcn/tls/tls.key
             - --tls-client-ca
-            - /etc/rcn/tls/ca.crt
+            - /etc/rcn/client-ca/ca.crt
             - --raft-tls-ca
-            - /etc/rcn/raft-tls/ca.crt
+            - /etc/rcn/tls/ca.crt
             - --auth-mode
             - mtls
             - --compact-broadcast
@@ -136,8 +136,8 @@ spec:
             - name: rcn-coord-tls
               mountPath: /etc/rcn/tls
               readOnly: true
-            - name: rcn-coord-raft-tls
-              mountPath: /etc/rcn/raft-tls
+            - name: rcn-coord-client-ca
+              mountPath: /etc/rcn/client-ca
               readOnly: true
       volumes:
         - name: rcn-coord-signing-key
@@ -145,13 +145,26 @@ spec:
             secretName: rcn-coord-signing-key
             defaultMode: 0400
         - name: rcn-coord-tls
-          secret:
-            secretName: rcn-coord-tls
-            defaultMode: 0400
-        - name: rcn-coord-raft-tls
-          secret:
-            secretName: rcn-coord-raft-tls
-            defaultMode: 0400
+          csi:
+            driver: csi.cert-manager.io
+            readOnly: true
+            volumeAttributes:
+              csi.cert-manager.io/issuer-name: rcn-raft-ca
+              csi.cert-manager.io/issuer-kind: Issuer
+              csi.cert-manager.io/issuer-group: cert-manager.io
+              csi.cert-manager.io/common-name: "${POD_NAME}"
+              csi.cert-manager.io/dns-names: "coord.retrocomp.network,${POD_NAME}.coord-headless.rcn.svc.cluster.local,coord-public.rcn.svc.cluster.local"
+              csi.cert-manager.io/ip-sans: "10.254.254.254"
+              csi.cert-manager.io/uri-sans: "spiffe://retrocomp.network/coord/${POD_NAME}"
+              csi.cert-manager.io/key-algorithm: ECDSA
+              csi.cert-manager.io/key-size: "384"
+              csi.cert-manager.io/key-usages: "server auth,client auth"
+              csi.cert-manager.io/duration: "168h"
+              csi.cert-manager.io/fs-group: "10001"
+        - name: rcn-coord-client-ca
+          configMap:
+            name: rcn-coord-client-ca
+            defaultMode: 0444
   volumeClaimTemplates:
     - metadata:
         name: rcn-data
