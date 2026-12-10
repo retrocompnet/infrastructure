@@ -44,7 +44,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: coord
-          image: ghcr.io/retrocompnet/coord:v0.1.0
+          image: ghcr.io/retrocompnet/coord:v0.1.1
           imagePullPolicy: IfNotPresent
           env:
             - name: RAFT_ID_FROM_HOSTNAME
